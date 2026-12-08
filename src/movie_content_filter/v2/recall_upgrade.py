@@ -98,6 +98,7 @@ def run_tiled_pass(
         return [], []
     with ThreadPoolExecutor(max_workers=8) as pool:
         enh_frames = list(pool.map(lambda i: enhance_dark_bgr(frames[i]), idxs))
+    enh_by_fi = dict(zip(idxs, enh_frames))
     crops: list[np.ndarray] = []
     meta: list[tuple[int, int, int]] = []
     ff_640m_imgs: list[np.ndarray] = []
@@ -108,24 +109,30 @@ def run_tiled_pass(
     h0, w0 = frames[0].shape[:2]
     frame_area = float(max(1, h0 * w0))
 
-    # 3x2 tiles at stride=12 (2 FPS) for 640m: exact 1:1 640px resolution at 2x fewer tiles/sec than v2.1!
+    # 3x2 tiles at stride=8 (3 FPS) for 640m on dark frames — reuse already-enhanced frames (zero duplicate CLAHE!)
     idxs_640m = set(range(0, len(frames), max(1, int(nudenet_stride))))
     for fi, efr in zip(idxs, enh_frames):
-        # Full-frame raw 640m at stride=16 (1.5 FPS, uniform batch):
-        # catches missed second breasts & monochrome shots + supplies FEMALE_BREAST_COVERED context.
         if verifier_640m is not None and (fi % 16 == 0):
             ff_640m_imgs.append(frames[fi])
             ff_640m_fns.append(fi)
+        is_dark_640m = (
+            verifier_640m is not None
+            and fi in idxs_640m
+            and float(np.mean(frames[fi][::8, ::8])) < 85.0
+        )
         for x1, y1, crop in make_640m_tiles(efr):
             crops.append(crop)
             meta.append((fi, x1, y1))
+            if is_dark_640m:
+                tile_640m_imgs.append(crop)
+                tile_640m_meta.append((fi, x1, y1))
 
     if verifier_640m is not None:
-        dark_640m_idxs = [fi for fi in sorted(idxs_640m) if float(np.mean(frames[fi][::8, ::8])) < 85.0]
-        if dark_640m_idxs:
+        extra_dark_idxs = [fi for fi in sorted(idxs_640m) if fi not in enh_by_fi and float(np.mean(frames[fi][::8, ::8])) < 85.0]
+        if extra_dark_idxs:
             with ThreadPoolExecutor(max_workers=8) as pool:
-                dark_enh = list(pool.map(lambda i: enhance_dark_bgr(frames[i]), dark_640m_idxs))
-            for fi, efr in zip(dark_640m_idxs, dark_enh):
+                extra_enh = list(pool.map(lambda i: enhance_dark_bgr(frames[i]), extra_dark_idxs))
+            for fi, efr in zip(extra_dark_idxs, extra_enh):
                 for x1, y1, crop in make_640m_tiles(efr):
                     tile_640m_imgs.append(crop)
                     tile_640m_meta.append((fi, x1, y1))

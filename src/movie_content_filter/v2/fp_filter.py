@@ -399,27 +399,44 @@ class NudeNet640mVerifier:
         for b0 in range(0, len(frames_bgr), bs_max):
             chunk = frames_bgr[b0 : b0 + bs_max]
             b_n = len(chunk)
-            batch_u8 = np.empty((b_n, 640, 640, 3), dtype=np.uint8)
-            metas: list[tuple[int, int, float]] = []
-            for j, mat in enumerate(chunk):
-                ih, iw = mat.shape[:2]
+            # Fast GPU-batched pad + resize when all frames in batch share identical (H, W) (100% of tiled & FF batches!)
+            sh0 = chunk[0].shape[:2]
+            if all(m.shape[:2] == sh0 for m in chunk):
+                ih, iw = sh0
                 max_sz = max(ih, iw)
-                if ih == max_sz and iw == max_sz:
-                    sq = mat
-                else:
-                    sq = cv2.copyMakeBorder(mat, 0, max_sz - ih, 0, max_sz - iw, cv2.BORDER_CONSTANT)
-                cv2.resize(sq, (640, 640), dst=batch_u8[j], interpolation=cv2.INTER_LINEAR)
-                metas.append((iw, ih, max_sz / 640.0))
-
-            # HWC BGR uint8 -> NCHW RGB float32 [0, 1] on GPU
-            inp_t = (
-                torch.from_numpy(batch_u8)
-                .to(device="cuda", non_blocking=True)[:, :, :, [2, 1, 0]]
-                .permute(0, 3, 1, 2)
-                .contiguous()
-                .float()
-                .mul_(1.0 / 255.0)
-            )
+                scale = max_sz / 640.0
+                metas = [(iw, ih, scale)] * b_n
+                stacked = np.stack(chunk, axis=0)  # (B, H, W, 3) uint8
+                t_gpu = (
+                    torch.from_numpy(stacked)
+                    .to(device="cuda", non_blocking=True)[:, :, :, [2, 1, 0]]
+                    .permute(0, 3, 1, 2)
+                    .float()
+                    .mul_(1.0 / 255.0)
+                )
+                if ih != max_sz or iw != max_sz:
+                    t_gpu = torch.nn.functional.pad(t_gpu, (0, max_sz - iw, 0, max_sz - ih), mode="constant", value=0.0)
+                inp_t = (
+                    torch.nn.functional.interpolate(t_gpu, size=(640, 640), mode="bilinear", align_corners=False)
+                    .contiguous()
+                )
+            else:
+                batch_u8 = np.empty((b_n, 640, 640, 3), dtype=np.uint8)
+                metas = []
+                for j, mat in enumerate(chunk):
+                    ih, iw = mat.shape[:2]
+                    max_sz = max(ih, iw)
+                    sq = mat if (ih == max_sz and iw == max_sz) else cv2.copyMakeBorder(mat, 0, max_sz - ih, 0, max_sz - iw, cv2.BORDER_CONSTANT)
+                    cv2.resize(sq, (640, 640), dst=batch_u8[j], interpolation=cv2.INTER_LINEAR)
+                    metas.append((iw, ih, max_sz / 640.0))
+                inp_t = (
+                    torch.from_numpy(batch_u8)
+                    .to(device="cuda", non_blocking=True)[:, :, :, [2, 1, 0]]
+                    .permute(0, 3, 1, 2)
+                    .contiguous()
+                    .float()
+                    .mul_(1.0 / 255.0)
+                )
             self._trt_context.set_input_shape(self._trt_in_name, tuple(inp_t.shape))
             out_shape = tuple(self._trt_context.get_tensor_shape(self._trt_out_name))
             out_t = torch.empty(out_shape, dtype=torch.float32, device="cuda")
