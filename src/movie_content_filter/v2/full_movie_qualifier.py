@@ -1026,7 +1026,9 @@ def _analyze_chunk_c4_fp_filtered(
 
     t_prop = time.perf_counter()
     normal_dist = round(0.5 * fps)
-    nipple_dist = round(0.75 * fps)
+    # 1.5s per side bridges up to 3.0s continuous-shot hand/angle occlusions (e.g. Mulholland Drive 01:40:58 /
+    # 02:01:37 / 02:02:59) while our dark-cut detector above still stops propagation cleanly at every hard cut!
+    nipple_dist = round(1.5 * fps)
     propagated_tracks: list[tuple[int, list[Keyframe], list[np.ndarray | None]]] = []
     track_records: list[NudityTrackRecord] = []
     detection_records: list[NudityDetectionRecord] = []
