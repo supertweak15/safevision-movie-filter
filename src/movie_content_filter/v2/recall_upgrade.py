@@ -24,6 +24,7 @@ from .fp_filter import (
     _is_below_face,
     _nearest_context_frame,
     box_center_distance,
+    box_containment,
     box_iou,
 )
 
@@ -133,7 +134,7 @@ def run_tiled_pass(
         for fi, dets_640 in zip(ff_640m_fns, _run_640m_batch(verifier_640m, ff_640m_imgs, batch_size=32)):
             for hc, hs, hb in dets_640:
                 fb = [round(hb[0]), round(hb[1]), round(hb[2]), round(hb[3])]
-                if hc in ("FEMALE_BREAST_COVERED", "FACE_MALE") and hs >= 0.35:
+                if hc in ("FEMALE_BREAST_COVERED", "FACE_MALE", "FACE_FEMALE") and hs >= 0.35:
                     y26_context_by_frame.setdefault(fi, []).append((hc, float(hs), [float(v) for v in fb]))
                 if hc == "FEMALE_BREAST_EXPOSED" and hs >= 0.42:
                     norm_c = "NIPPLE_EXPOSED"
@@ -272,7 +273,10 @@ def _context_blocks_breast(
     bx: list[float],
     ctx: list[tuple[str, float, list[float]]],
 ) -> bool:
-    """Return True if YOLO26/640m context sees FACE_MALE directly above or FEMALE_BREAST_COVERED overlapping."""
+    """Return True if box is inside a FACE (eye/lip FP), below FACE_MALE, or overlaps FEMALE_BREAST_COVERED."""
+    # Never blur inside a detected face (prevents close-up eye/areola FPs like Mulholland Drive 00:24:48 / 01:04:29 / 01:51:07)
+    if any(c in ("FACE_FEMALE", "FACE_MALE") and s >= 0.35 and box_containment(bx, cb) >= 0.45 for c, s, cb in ctx):
+        return True
     has_female_face_above = any(c == "FACE_FEMALE" and s >= 0.35 and _is_below_face(bx, cb) for c, s, cb in ctx)
     if not has_female_face_above:
         if any(c == "FACE_MALE" and s >= 0.45 and _is_below_face(bx, cb) for c, s, cb in ctx):
@@ -477,8 +481,10 @@ def run_rescues(
                         veto_votes += 1
                         continue
                     is_male = (raw.male_prob >= 0.65 and raw.female_breast_prob < 0.25) and (enh.male_prob >= 0.45)
-                    is_clothed = (raw.clothed_other_prob >= 0.70 and raw.female_breast_prob < 0.25) or (
-                        enh.clothed_other_prob >= 0.45 and enh.female_breast_prob < 0.30 and conf_d < 0.45
+                    is_clothed = (
+                        (raw.clothed_other_prob >= 0.70 and raw.female_breast_prob < 0.25)
+                        or (wide.clothed_other_prob >= 0.65 and wide.female_breast_prob < 0.25)
+                        or (enh.clothed_other_prob >= 0.45 and enh.female_breast_prob < 0.30 and conf_d < 0.45)
                     )
                     # Low-conf (<0.45) tiled 640m needs positive OpenCLIP female signal (kills ExM 01:03:29 & smoke)
                     weak_unconfirmed = (

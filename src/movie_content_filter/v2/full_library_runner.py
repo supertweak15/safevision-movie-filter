@@ -1056,6 +1056,37 @@ class FullLibraryOrchestrator:
                                     job_id,
                                 ),
                             )
+                    # Write human-readable blur timestamps report for quick spot-checking
+                    try:
+                        ts_dir = self.reports_dir / "blur-timestamps"
+                        ts_dir.mkdir(parents=True, exist_ok=True)
+                        safe_title = re.sub(r'[<>:"/\\|?*]+', "_", f"{title} ({year})" if year else title).strip()
+                        rep_json = active_cache_db.parent / "full-movie-qualification-report.json"
+                        evs: list[dict[str, Any]] = []
+                        tot_blur_f = 0
+                        tot_prof = 0
+                        if rep_json.is_file():
+                            rj = json.loads(rep_json.read_text(encoding="utf-8"))
+                            evs = list((rj.get("validation") or {}).get("blur_events") or [])
+                            tot_blur_f = int(rj.get("total_blurred_frames") or 0)
+                            tot_prof = int(rj.get("total_profanity_events") or 0)
+                        lines = [
+                            f"Movie: {title} ({year})",
+                            f"Mode: {mode} | Total time: {elapsed / 60.0:.2f} min ({elapsed:.0f}s)",
+                            f"Deployed: {deploy_res['deployed_library_path']}",
+                            f"Backup: {deploy_res['backup_path']}",
+                            f"Profanity mutes: {tot_prof} | Blur events: {len(evs)} ({tot_blur_f} frames)",
+                            "",
+                        ]
+                        for idx_e, ev in enumerate(evs, 1):
+                            s_i, e_i = int(round(float(ev["start_sec"]))), int(round(float(ev["end_sec"])))
+                            lines.append(
+                                f"  {idx_e:2d}. {s_i // 3600:02d}:{(s_i % 3600) // 60:02d}:{s_i % 60:02d} - "
+                                f"{e_i // 3600:02d}:{(e_i % 3600) // 60:02d}:{e_i % 60:02d} ({ev['frames']} frames)"
+                            )
+                        (ts_dir / f"{safe_title}.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+                    except Exception:
+                        pass
                 except BackupConflictError as exc:
                     msg = str(exc)
                     with self._lock:
