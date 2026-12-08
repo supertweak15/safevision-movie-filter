@@ -1,0 +1,27 @@
+{
+  "library_mode": "folder",
+  "default_run_profanity": true,
+  "default_run_nudity_blur": true,
+  "paths": {
+    "movies_dir": "D:/Movies",
+    "movies_backup_dir": "E:/Original unblurred movies",
+    "tv_dir": "E:/TV SHOWS",
+    "tv_backup_dir": "E:/Unedited TV Shows",
+    "temp_dir": "C:/SafeVisionTemp",
+    "cache_dir": "cache/v2-metadata",
+    "reports_dir": "reports/v2-full-library",
+    "models_dir": "models"
+  },
+  "plex": {
+    "url": "http://127.0.0.1:32400",
+    "movies_section": "Movies",
+    "tv_section": "TV Shows",
+    "pause_for_playback": false
+  },
+  "kometa": {
+    "enabled": false,
+    "kometa_dir": "C:/SafeVision/Kometa",
+    "config_file": "config/config.yml",
+    "python_exe": "python"
+  }
+}

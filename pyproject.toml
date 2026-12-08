@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "safevision-movie-filter"
+version = "2.3.0"
+description = "GPU-accelerated profanity muting and nudity blurring pipeline for movie and TV libraries."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = [
+    "numpy>=1.24",
+    "opencv-python>=4.9",
+    "av>=12.0",
+    "onnxruntime-gpu>=1.18",
+    "open-clip-torch>=2.24",
+    "ultralytics>=8.3",
+    "nudenet>=3.4",
+    "faster-whisper>=1.0",
+]
+
+[project.scripts]
+safevision = "movie_content_filter.v2.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
