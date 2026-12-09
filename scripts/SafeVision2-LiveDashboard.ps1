@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     SafeVision 2.0 Live Production Dashboard (PowerShell 7).
     Reads actual checkpoints and telemetry from dashboard-telemetry.json,
