@@ -289,6 +289,18 @@ def _context_blocks_breast(
     if not has_female_face_above:
         if any(c == "FACE_MALE" and s >= 0.45 and _is_below_face(bx, cb) for c, s, cb in ctx):
             return True
+    has_same_exposed = any(c == "FEMALE_BREAST_EXPOSED" and s >= 0.35 and box_iou(bx, cb) >= 0.15 for c, s, cb in ctx)
+    if not has_same_exposed:
+        if any(
+            c == "FEMALE_BREAST_COVERED" and s >= 0.40 and (box_iou(bx, cb) >= 0.08 or box_center_distance(bx, cb) <= 320.0)
+            for c, s, cb in ctx
+        ):
+            return True
+        if any(
+            c == "ARMPITS_EXPOSED" and s >= 0.45 and (box_iou(bx, cb) >= 0.12 or box_center_distance(bx, cb) <= 180.0)
+            for c, s, cb in ctx
+        ):
+            return True
     if any(c == "FEMALE_BREAST_COVERED" and s >= 0.35 and box_iou(bx, cb) >= 0.20 for c, s, cb in ctx):
         return True
     return False

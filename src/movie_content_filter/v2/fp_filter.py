@@ -113,7 +113,7 @@ class FPFilterConfig:
 
     # Layer 3: Keyframe-only 640m.onnx track verification
     enable_640m_verifier: bool = True
-    nudenet_640m_exposed_min_conf: float = 0.25
+    nudenet_640m_exposed_min_conf: float = 0.30
     nudenet_640m_male_breast_veto_conf: float = 0.26
     nudenet_640m_male_face_veto_conf: float = 0.50
     nudenet_640m_female_face_min_conf: float = 0.45
@@ -1189,7 +1189,9 @@ def filter_window_detections(
                         exposed_max_score = max(exposed_max_score, h_score)
                 elif h_cls in NUDENET_640M_NON_NUDE_VETO_CLASSES and h_score >= config.nudenet_640m_non_nude_veto_conf:
                     if ov >= 0.20 or cont_in >= 0.40 or (
-                        h_cls == "FEMALE_BREAST_COVERED" and cls_name == "NIPPLE_EXPOSED" and h_score >= 0.45 and (ov >= 0.08 or dist <= 140.0)
+                        h_cls == "FEMALE_BREAST_COVERED" and cls_name == "NIPPLE_EXPOSED" and h_score >= 0.40 and (ov >= 0.08 or dist <= 320.0)
+                    ) or (
+                        h_cls == "ARMPITS_EXPOSED" and cls_name == "NIPPLE_EXPOSED" and h_score >= 0.45 and (ov >= 0.12 or dist <= 180.0)
                     ):
                         frame_non_nude = True
                         non_nude_veto_label = h_cls
