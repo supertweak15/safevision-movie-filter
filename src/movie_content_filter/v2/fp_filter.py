@@ -818,16 +818,20 @@ def filter_window_detections(
                 continue
         else:
             if norm_cls == "NIPPLE_EXPOSED":
-                if conf < config.erax_nipple_min_conf:
+                erax_nip_floor = 0.15 if config.recall_first_mode else config.erax_nipple_min_conf
+                if conf < erax_nip_floor:
                     stats.dropped_layer2_floor += 1
                     _bump_reason("FLOOR_ERAX_NIPPLE")
                     continue
             else:
-                min_cf = (
-                    config.erax_genitalia_multivariant_min_conf
-                    if var_count >= 2
-                    else config.erax_genitalia_min_conf
-                )
+                if config.recall_first_mode:
+                    min_cf = 0.18
+                else:
+                    min_cf = (
+                        config.erax_genitalia_multivariant_min_conf
+                        if var_count >= 2
+                        else config.erax_genitalia_min_conf
+                    )
                 if conf < min_cf:
                     stats.dropped_layer2_floor += 1
                     _bump_reason("FLOOR_ERAX_GENITALIA")

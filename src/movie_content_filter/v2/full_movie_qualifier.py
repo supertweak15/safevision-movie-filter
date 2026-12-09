@@ -700,11 +700,12 @@ def _stage2_full_movie_discovery_scan(
             f"Damaged/truncated video stream: Stage 2 decoded only {frames_scanned}/{expected_frames} frames ({100.0*frames_scanned/expected_frames:.1f}%)"
         )
 
-    # Merge triggered timestamps (gap <= 10.0s) with +/- 3.0s safety pad, then chunk to <= CHUNK_MAX_SECONDS
+    # Merge triggered timestamps (gap <= 10.0s) with +/- 12.0s safety pad so active nude scenes
+    # (e.g. Basic Instinct 27:37-27:41, 36:35-37:09) are never clipped before dense analysis!
     merged_spans: list[tuple[float, float]] = []
     for ts in sorted(triggered_times):
-        s = max(0.0, ts - 3.0)
-        e = min(duration_sec, ts + 3.0)
+        s = max(0.0, ts - 12.0)
+        e = min(duration_sec, ts + 12.0)
         if merged_spans and s <= merged_spans[-1][1] + 10.0:
             merged_spans[-1] = (merged_spans[-1][0], max(merged_spans[-1][1], e))
         else:
@@ -1025,10 +1026,11 @@ def _analyze_chunk_c4_fp_filtered(
         prev_small = small
 
     t_prop = time.perf_counter()
-    normal_dist = round(0.5 * fps)
-    # 1.5s per side bridges up to 3.0s continuous-shot hand/angle occlusions (e.g. Mulholland Drive 01:40:58 /
-    # 02:01:37 / 02:02:59) while our dark-cut detector above still stops propagation cleanly at every hard cut!
-    nipple_dist = round(1.5 * fps)
+    normal_dist = round(1.5 * fps)
+    # 3.0s per side (matching SafeVision 1.0 --nipple-max-flow-seconds 3) bridges up to 6.0s continuous-shot
+    # occlusions (headboard bars, hands, side-profile turns in Basic Instinct 00:03:20-00:03:46) while our
+    # hard-cut detector still stops propagation cleanly at every scene cut!
+    nipple_dist = round(3.0 * fps)
     propagated_tracks: list[tuple[int, list[Keyframe], list[np.ndarray | None]]] = []
     track_records: list[NudityTrackRecord] = []
     detection_records: list[NudityDetectionRecord] = []
