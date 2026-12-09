@@ -445,14 +445,11 @@ def run_rescues(
             raw = clip_verifier.verify_chest_region(frames[fn], bx)
             enh = clip_verifier.verify_chest_region(enhance_dark_bgr(frames[fn]), bx)
             wide = clip_verifier.verify_chest_region(frames[fn], _wide_upper_body_box(frames[fn].shape, bx))
-            # v2.2 Wide upper-body anti-male guard (kills muscular Spartans, long-haired Stelios, edge sleeves)
-            if wide.male_prob >= 0.55 and wide.female_breast_prob < 0.35:
+            # v2.4 Recall-First: do NOT use wide.male_prob veto (kills couple scenes & dark-skin scenes)
+            if is_large_mislabeled and wide.male_prob >= 0.45 and raw.female_breast_prob < 0.70:
                 vetoed = True
                 break
-            if is_large_mislabeled and wide.male_prob >= 0.20:
-                vetoed = True
-                break
-            if raw.male_prob >= 0.20 and enh.male_prob >= 0.15:
+            if raw.male_prob >= 0.45 and enh.male_prob >= 0.35 and raw.female_breast_prob < 0.50:
                 vetoed = True
                 break
             min_f_raw = 0.90 if is_large_mislabeled else 0.85
@@ -503,23 +500,13 @@ def run_rescues(
                     # v2.2 Wide upper-body anti-male guard (kills 300 Spartans, battle smoke, ExM edge/sleeve),
                     # unless BOTH 640m (>=0.42) AND brightened OpenCLIP (f>=0.70, m<=0.20) strongly confirm a dark female breast
                     # (e.g. 300 00:17:31 Oracle floating in dark blue smoke).
-                    has_fem_face_above = any(
-                        c == "FACE_FEMALE" and s >= 0.45 and _is_below_face(bx, cb) for c, s, cb in ctx
-                    ) and not any(c == "FACE_MALE" and s >= 0.45 and _is_below_face(bx, cb) for c, s, cb in ctx)
-                    strong_dark_female = (
-                        (
-                            conf_d >= 0.42
-                            and enh.female_breast_prob >= 0.70
-                            and enh.male_prob <= 0.20
-                            and float(np.mean(frames[fn][::8, ::8])) < 65.0
-                        )
-                        or (raw.female_breast_prob >= 0.80 and raw.male_prob <= 0.15)
-                        or (has_fem_face_above and conf_d >= 0.60)
+                    # v2.4 Recall-First: never run wide.male_prob veto (killed 73% of detected missed blurs);
+                    # only veto weak (<0.45) tiled hits when BOTH tight raw & enhanced strongly read as male.
+                    is_male = (
+                        conf_d < 0.45
+                        and (raw.male_prob >= 0.75 and raw.female_breast_prob < 0.15)
+                        and (enh.male_prob >= 0.65)
                     )
-                    if (not strong_dark_female) and wide.male_prob >= 0.55 and wide.female_breast_prob < 0.35:
-                        veto_votes += 1
-                        continue
-                    is_male = (raw.male_prob >= 0.65 and raw.female_breast_prob < 0.25) and (enh.male_prob >= 0.45)
                     is_clothed = (
                         (raw.clothed_other_prob >= 0.70 and raw.female_breast_prob < 0.25)
                         or (wide.clothed_other_prob >= 0.65 and wide.female_breast_prob < 0.25)

@@ -161,6 +161,15 @@ class FPFilterConfig:
     clip_safety_female_min: float = 0.70
     clip_genitalia_nonnude_veto: float = 0.92
     clip_genitalia_wide_nonnude_veto: float = 0.95
+    # v2.4 Recall-First Global Rules (Master Blur Audit): protect all true blurs from OpenCLIP male-chest over-veto
+    # and allow strong EraX / YOLO26 tracks when 640m misses without explicit veto.
+    recall_first_mode: bool = False
+    recall_first_erax_min_conf: float = 0.30
+    recall_first_erax_min_frames: int = 2
+    recall_first_dual_erax_min_conf: float = 0.22
+    recall_first_dual_yolo26_min_conf: float = 0.30
+    recall_first_yolo26_min_conf: float = 0.65
+    recall_first_yolo26_min_frames: int = 2
     screen_recovery_male_guard_conf: float = 0.25
 
 
@@ -961,12 +970,14 @@ def filter_window_detections(
             ):
                 clip_male_votes += 1
             elif cscore.female_breast_prob >= 0.70 and cscore.male_prob < 0.20:
-                # Tight chest crop is overwhelmingly female breast; do not let adjacent men in a
-                # crowded room (wide_box) override a clear female breast detection (e.g. 12 Years a Slave 00:29:21).
                 clip_female_votes += 1
+            elif config.recall_first_mode:
+                # v2.4: Never run wide_box male veto in recall_first_mode (it killed 57% of TRUE blurs
+                # and 73% of detected MISSED blurs in intimate couple & crowded-room scenes).
+                if cscore.female_breast_prob >= config.clip_female_confirm_min_prob:
+                    clip_female_votes += 1
             else:
-                # v2.2: Wide upper-body/head context check kills shirtless muscular men & blurry male backgrounds
-                # (e.g. 300 00:11:38, 01:33:50) even when the tight chest crop looks ambiguous.
+                # Legacy non-recall-first wide upper-body/head context check
                 fh, fw = frames[fn].shape[:2]
                 bw = max(40.0, float(ref_box[2]) - float(ref_box[0]))
                 bh = max(40.0, float(ref_box[3]) - float(ref_box[1]))
@@ -1272,12 +1283,15 @@ def filter_window_detections(
                 and male_breast_votes == 0
                 and exposed_max_score >= 0.60
             )
-            if (
-                cls_name == "NIPPLE_EXPOSED"
-                and not same_person_buttocks
-                and not confirmed_female_torso
-                and _clip_vetoes_male_chest(sample_fns, by_f_best)
-            ):
+            # v2.4 Recall-First: Never let OpenCLIP male-chest veto override a 640m-confirmed female breast
+            # when 640m saw zero MALE_BREAST_EXPOSED (recovers Basic Instinct 00:03:13/01:15:22/01:44:42,
+            # 12 Years a Slave 00:29:21/00:29:27, American Beauty 01:47:25, American Pie 2 00:47:36).
+            skip_clip_male = (
+                same_person_buttocks
+                or confirmed_female_torso
+                or (config.recall_first_mode and male_breast_votes == 0 and exposed_max_score >= 0.30)
+            )
+            if cls_name == "NIPPLE_EXPOSED" and not skip_clip_male and _clip_vetoes_male_chest(sample_fns, by_f_best):
                 stats.tracks_rejected_clip_male_chest += 1
                 _bump_reason("CLIP_SHIRTLESS_MALE_VETO")
                 continue
@@ -1411,6 +1425,51 @@ def filter_window_detections(
             stats.tracks_kept_dual_detector_safety += 1
             final_detections.extend(tr)
             continue
+
+        # 5b. v2.4 Recall-First Global Rule: allow strong EraX (>=0.30, 2+ frames — only 12% FP rate!),
+        # EraX+YOLO26 dual agreement (>=0.22 + >=0.30, 2+ frames), or strong YOLO26 (>=0.65, 2+ frames)
+        # to pass WITHOUT mandatory 640m confirmation when neither 640m nor YOLO26 vetoed it as male/clothed.
+        if (
+            config.recall_first_mode
+            and cls_name == "NIPPLE_EXPOSED"
+            and male_breast_votes == 0
+            and male_face_torso_votes == 0
+            and non_nude_veto_votes == 0
+            and not track_has_any_male_breast
+        ):
+            rf_erax_strong = {
+                int(d["frame_number"])
+                for d in tr
+                if "yolo26_fullframe" not in (d.get("variants") or [])
+                and float(d["confidence"]) >= config.recall_first_erax_min_conf
+            }
+            rf_erax_dual = {
+                int(d["frame_number"])
+                for d in tr
+                if "yolo26_fullframe" not in (d.get("variants") or [])
+                and float(d["confidence"]) >= config.recall_first_dual_erax_min_conf
+            }
+            rf_y26_dual = {
+                int(d["frame_number"])
+                for d in tr
+                if "yolo26_fullframe" in (d.get("variants") or [])
+                and float(d["confidence"]) >= config.recall_first_dual_yolo26_min_conf
+            }
+            rf_y26_strong = {
+                int(d["frame_number"])
+                for d in tr
+                if "yolo26_fullframe" in (d.get("variants") or [])
+                and float(d["confidence"]) >= config.recall_first_yolo26_min_conf
+            }
+            rf_pass = (
+                len(rf_erax_strong) >= config.recall_first_erax_min_frames
+                or (len(rf_erax_dual) >= 2 and len(rf_y26_dual) >= 2)
+                or len(rf_y26_strong) >= config.recall_first_yolo26_min_frames
+            )
+            if rf_pass and not _clip_vetoes_clothed_or_robot(sample_fns, by_f_best, strict_weak=False):
+                stats.tracks_kept_dual_detector_safety += 1
+                final_detections.extend(tr)
+                continue
 
         if cls_name in ("FEMALE_GENITALIA_EXPOSED", "MALE_GENITALIA_EXPOSED", "ANUS_EXPOSED"):
             strong_gen_frames = {

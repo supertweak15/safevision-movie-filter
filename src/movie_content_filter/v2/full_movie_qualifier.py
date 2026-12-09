@@ -1824,6 +1824,7 @@ def run_full_movie_qualification(
             fp_cfg = FPFilterConfig(
                 enable_clip_male_veto=enable_clip_male_veto,
                 enable_clip_screen_recovery=enable_clip_screen_recovery,
+                recall_first_mode=True,
             )
             clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
             gamma_lut = np.clip(np.power(np.arange(256, dtype=np.float32) / 255.0, 0.70) * 255.0, 0, 255).astype(np.uint8)
