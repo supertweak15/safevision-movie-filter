@@ -13,6 +13,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
+import cv2
 import numpy as np
 
 from ..detection.erax_progressive_scanner_v2 import VariantDetection
@@ -479,10 +480,13 @@ def run_rescues(
                     # unless BOTH 640m (>=0.42) AND brightened OpenCLIP (f>=0.70, m<=0.20) strongly confirm a dark female breast
                     # (e.g. 300 00:17:31 Oracle floating in dark blue smoke).
                     strong_dark_female = (
-                        conf_d >= 0.42
-                        and enh.female_breast_prob >= 0.70
-                        and enh.male_prob <= 0.20
-                        and float(np.mean(frames[fn][::8, ::8])) < 65.0
+                        (
+                            conf_d >= 0.42
+                            and enh.female_breast_prob >= 0.70
+                            and enh.male_prob <= 0.20
+                            and float(np.mean(frames[fn][::8, ::8])) < 65.0
+                        )
+                        or (raw.female_breast_prob >= 0.80 and raw.male_prob <= 0.15)
                     )
                     if (not strong_dark_female) and wide.male_prob >= 0.55 and wide.female_breast_prob < 0.35:
                         veto_votes += 1
@@ -501,21 +505,49 @@ def run_rescues(
                     )
                     # Tiny (<45px) or frame-edge low-conf detections need strong wide female context
                     touches_edge = bx[0] <= 4 or bx[2] >= (w - 4)
+                    touches_corner = touches_edge and (bx[1] <= 4 or bx[3] >= (h - 4))
+                    corner_non_skin_bokeh = False
+                    if touches_corner and conf_d < 0.60:
+                        ix1, iy1 = max(0, int(bx[0])), max(0, int(bx[1]))
+                        ix2, iy2 = min(w, int(bx[2])), min(h, int(bx[3]))
+                        crop_c = frames[fn][iy1:iy2, ix1:ix2]
+                        if crop_c.size > 0:
+                            mean_g = float(np.mean(crop_c[:, :, 1]))
+                            mean_r = float(np.mean(crop_c[:, :, 2]))
+                            mean_cr = float(np.mean(cv2.cvtColor(crop_c, cv2.COLOR_BGR2YCrCb)[:, :, 1]))
+                            if mean_cr < 124.0 and (mean_r - mean_g) < -8.0:
+                                corner_non_skin_bokeh = True
                     b_max_dim = max(bx[2] - bx[0], bx[3] - bx[1])
                     tiny_or_edge_fp = (
                         ((b_max_dim < 45.0 or touches_edge) and conf_d < 0.60 and wide.female_breast_prob < 0.50)
                         or (b_max_dim < 38.0 and wide.clothed_other_prob >= 0.30)
+                        or corner_non_skin_bokeh
                     )
                     if is_male or is_clothed or weak_unconfirmed or tiny_or_edge_fp:
                         veto_votes += 1
                         continue
-                elif cls_c == "FEMALE_GENITALIA_EXPOSED":
+                elif cls_c in ("FEMALE_GENITALIA_EXPOSED", "MALE_GENITALIA_EXPOSED", "ANUS_EXPOSED"):
                     gx, gy = 0.5 * (bx[0] + bx[2]), 0.5 * (bx[1] + bx[3])
                     upper_box = [max(0.0, gx - 80.0), max(0.0, gy - 240.0), gx + 80.0, max(10.0, gy - 80.0)]
                     cs_up = clip_verifier.verify_chest_region(frames[fn], upper_box)
                     if cs_up.clothed_other_prob >= 0.85 and cs_up.female_breast_prob < 0.15:
                         veto_votes += 1
                         continue
+                    vgen = getattr(clip_verifier, "verify_genitalia_region", None)
+                    if vgen is not None:
+                        gs_t = vgen(frames[fn], bx)
+                        bw_g = max(40.0, float(bx[2]) - float(bx[0]))
+                        bh_g = max(40.0, float(bx[3]) - float(bx[1]))
+                        pbox_g = [
+                            max(0.0, gx - 3.5 * bw_g),
+                            max(0.0, gy - 6.0 * bh_g),
+                            min(float(w), gx + 3.5 * bw_g),
+                            min(float(h), gy + 3.0 * bh_g),
+                        ]
+                        gs_w = vgen(frames[fn], pbox_g)
+                        if gs_t.non_nude_prob >= 0.92 or gs_w.non_nude_prob >= 0.95:
+                            veto_votes += 1
+                            continue
             vetoed = veto_votes * 2 >= len(s_fns)
             if not vetoed:
                 for fn in fns:

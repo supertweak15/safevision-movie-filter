@@ -159,7 +159,8 @@ class FPFilterConfig:
     clip_clothed_veto_min: float = 0.90
     clip_clothed_veto_max_female: float = 0.10
     clip_safety_female_min: float = 0.70
-    clip_genitalia_nonnude_veto: float = 0.997
+    clip_genitalia_nonnude_veto: float = 0.92
+    clip_genitalia_wide_nonnude_veto: float = 0.95
     screen_recovery_male_guard_conf: float = 0.25
 
 
@@ -940,6 +941,10 @@ def filter_window_detections(
                 and cscore.female_breast_prob < config.clip_male_max_female_prob
             ):
                 clip_male_votes += 1
+            elif cscore.female_breast_prob >= 0.70 and cscore.male_prob < 0.20:
+                # Tight chest crop is overwhelmingly female breast; do not let adjacent men in a
+                # crowded room (wide_box) override a clear female breast detection (e.g. 12 Years a Slave 00:29:21).
+                clip_female_votes += 1
             else:
                 # v2.2: Wide upper-body/head context check kills shirtless muscular men & blurry male backgrounds
                 # (e.g. 300 00:11:38, 01:33:50) even when the tight chest crop looks ambiguous.
@@ -1032,11 +1037,29 @@ def filter_window_detections(
                 return True
         return False
 
+    def _clip_strongly_confirms_female_chest(
+        track_sample_fns: list[int],
+        track_by_f_best: dict[int, dict[str, Any]],
+    ) -> bool:
+        """Override borderline 640m FACE_MALE / MALE_BREAST mislabels on short-haired women when tight OpenCLIP is >=0.80 female."""
+        if not config.enable_clip_male_veto or active_clip_verifier is None:
+            return False
+        votes = 0
+        total = 0
+        for fn in track_sample_fns:
+            if not (0 <= fn < len(frames)):
+                continue
+            cs = active_clip_verifier.verify_chest_region(frames[fn], track_by_f_best[fn]["box"])
+            total += 1
+            if cs.female_breast_prob >= 0.80 and cs.male_prob <= 0.15:
+                votes += 1
+        return total > 0 and votes * 2 >= total
+
     def _clip_vetoes_nongenital_object(
         track_sample_fns: list[int],
         track_by_f_best: dict[int, dict[str, Any]],
     ) -> bool:
-        """v2.1: veto safety-net genitalia tracks that OpenCLIP reads as bottles/food/hands/faces (never 640m-confirmed ones)."""
+        """v2.3.4: veto unconfirmed genitalia tracks that OpenCLIP reads as clothed pants/bottles/food (tight OR wide person crop)."""
         if not config.enable_clip_male_veto or active_clip_verifier is None:
             return False
         fn_ok = getattr(active_clip_verifier, "verify_genitalia_region", None)
@@ -1047,9 +1070,25 @@ def filter_window_detections(
         for fn in track_sample_fns:
             if not (0 <= fn < len(frames)):
                 continue
-            gs = active_clip_verifier.verify_genitalia_region(frames[fn], track_by_f_best[fn]["box"])
+            bx = track_by_f_best[fn]["box"]
+            gs = active_clip_verifier.verify_genitalia_region(frames[fn], bx)
             total += 1
             if gs.non_nude_prob >= config.clip_genitalia_nonnude_veto:
+                votes += 1
+                continue
+            fh, fw = frames[fn].shape[:2]
+            bw = max(40.0, float(bx[2]) - float(bx[0]))
+            bh = max(40.0, float(bx[3]) - float(bx[1]))
+            cx = 0.5 * (float(bx[0]) + float(bx[2]))
+            cy = 0.5 * (float(bx[1]) + float(bx[3]))
+            pbox = [
+                max(0.0, cx - 3.5 * bw),
+                max(0.0, cy - 6.0 * bh),
+                min(float(fw), cx + 3.5 * bw),
+                min(float(fh), cy + 3.0 * bh),
+            ]
+            gs_w = active_clip_verifier.verify_genitalia_region(frames[fn], pbox)
+            if gs_w.non_nude_prob >= config.clip_genitalia_wide_nonnude_veto:
                 votes += 1
         return total > 0 and votes * 2 > total
 
@@ -1136,20 +1175,24 @@ def filter_window_detections(
             cls_name == "NIPPLE_EXPOSED"
             and male_face_torso_votes > 0
             and male_face_torso_votes >= female_face_torso_votes
+            and not _clip_strongly_confirms_female_chest(sample_fns, by_f_best)
         ):
             stats.tracks_rejected_640m_male_breast += 1
             _bump_reason("640M_UNDER_FACE_MALE_VETO")
             continue
 
-        # 1b. Explicit 640m male-breast veto (male chests NEVER blurred)
+        # 1b. Explicit 640m male-breast veto (male chests NEVER blurred; allow >=0.80 OpenCLIP female override only when 640m male score < 0.65)
         if cls_name == "NIPPLE_EXPOSED" and male_breast_votes > 0 and (
             exposed_confirm_votes == 0
             or male_breast_votes >= exposed_confirm_votes
             or male_breast_max_score >= exposed_max_score
         ):
-            stats.tracks_rejected_640m_male_breast += 1
-            _bump_reason("640M_MALE_BREAST_VETO")
-            continue
+            if male_breast_max_score < 0.65 and _clip_strongly_confirms_female_chest(sample_fns, by_f_best):
+                exposed_confirm_votes = max(exposed_confirm_votes, 1)
+            else:
+                stats.tracks_rejected_640m_male_breast += 1
+                _bump_reason("640M_MALE_BREAST_VETO")
+                continue
 
         # 2. Explicit 640m non-nude veto (armpits, belly, face, covered breast/groin)
         if non_nude_veto_votes > 0 and exposed_confirm_votes == 0:
