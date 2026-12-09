@@ -1084,7 +1084,13 @@ class FullLibraryOrchestrator:
                                 f"  {idx_e:2d}. {s_i // 3600:02d}:{(s_i % 3600) // 60:02d}:{s_i % 60:02d} - "
                                 f"{e_i // 3600:02d}:{(e_i % 3600) // 60:02d}:{e_i % 60:02d} ({ev['frames']} frames)"
                             )
-                        (ts_dir / f"{safe_title}.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+                        report_text = "\n".join(lines) + "\n"
+                        (ts_dir / f"{safe_title}.txt").write_text(report_text, encoding="utf-8")
+                        deployed_p = Path(str(deploy_res["deployed_library_path"]))
+                        if deployed_p.parent.is_dir():
+                            (deployed_p.parent / f"{safe_title} - Blur Timestamps.txt").write_text(
+                                report_text, encoding="utf-8"
+                            )
                     except Exception:
                         pass
                 except BackupConflictError as exc:
