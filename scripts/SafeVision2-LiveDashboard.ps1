@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     SafeVision 2.0 Live Production Dashboard (PowerShell 7).
     Reads actual checkpoints and telemetry from dashboard-telemetry.json,
@@ -7,6 +7,8 @@
 [CmdletBinding()]
 param(
     [string]$TelemetryPath = 'E:\movie-content-filter\reports\v2-full-library\dashboard-telemetry.json',
+    [string]$QueueDbPath = 'E:\movie-content-filter\cache\v2-metadata\safevision-v2-full-library-queue.sqlite',
+    [string]$PythonExe = 'E:\movie-content-filter\.venv\Scripts\python.exe',
     [int]$RefreshSeconds = 2
 )
 
@@ -26,8 +28,45 @@ function Format-Bar([double]$pct, [int]$width = 36) {
 }
 
 $bootTime = Get-Date
+$lastHistoryFetch = [DateTime]::MinValue
+$completedLines = @()
+$avgMinText = ''
 
 while ($true) {
+    if (((Get-Date) - $lastHistoryFetch).TotalSeconds -ge 10 -and (Test-Path -LiteralPath $QueueDbPath) -and (Test-Path -LiteralPath $PythonExe)) {
+        try {
+            $pyCode = @'
+import json, sqlite3, sys
+uri = 'file:///' + sys.argv[1].replace('\\', '/') + '?mode=ro'
+c = sqlite3.connect(uri, uri=True)
+rows = c.execute("SELECT title, year, processing_mode, elapsed_seconds FROM full_library_jobs WHERE status='COMPLETE' ORDER BY updated_utc ASC").fetchall()
+c.close()
+print(json.dumps({"rows": rows}))
+'@
+            $histJson = & $PythonExe -c $pyCode $QueueDbPath 2>$null
+            if ($histJson) {
+                $histObj = $histJson | ConvertFrom-Json
+                $histRows = @($histObj.rows)
+                $completedLines = @()
+                $sumSec = 0.0
+                $idx = 0
+                foreach ($hr in $histRows) {
+                    $idx++
+                    $ttl = if ($hr[1]) { "$($hr[0]) ($($hr[1]))" } else { "$($hr[0])" }
+                    if ($ttl.Length -gt 40) { $ttl = $ttl.Substring(0, 37) + '...' }
+                    $mode = "$($hr[2])"
+                    $sec = [double]($hr[3])
+                    $sumSec += $sec
+                    $minStr = ('{0,5:N1} min' -f ($sec / 60.0))
+                    $completedLines += (' {0,3}. {1,-40} | {2,-14} | {3}' -f $idx, $ttl, $mode, $minStr)
+                }
+                if ($idx -gt 0) {
+                    $avgMinText = ('Avg: {0:N1} min' -f (($sumSec / $idx) / 60.0))
+                }
+            }
+            $lastHistoryFetch = Get-Date
+        } catch { }
+    }
     $t = $null
     if (Test-Path -LiteralPath $TelemetryPath) {
         try {
@@ -126,6 +165,14 @@ while ($true) {
         foreach ($e in $t.recent_errors) { Write-Host "  - $e" -ForegroundColor Red }
     }
     Write-Host '==========================================================================' -ForegroundColor Cyan
+    if ($completedLines.Count -gt 0) {
+        Write-Host (" Processed Movies This Run ({0}) — {1}" -f $completedLines.Count, $avgMinText) -ForegroundColor Cyan
+        Write-Host '--------------------------------------------------------------------------' -ForegroundColor DarkGray
+        foreach ($cl in $completedLines) {
+            Write-Host $cl -ForegroundColor White
+        }
+        Write-Host '==========================================================================' -ForegroundColor Cyan
+    }
 
     Start-Sleep -Seconds $RefreshSeconds
 }

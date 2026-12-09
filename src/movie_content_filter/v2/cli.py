@@ -143,6 +143,28 @@ def _print_status(cfg: SafeVisionConfig) -> int:
     print(f"Last action: {data.get('latest_action')}")
     if data.get("recent_errors"):
         print(f"Errors     : {data.get('recent_errors')[-3:]}")
+    qdb = cfg.paths.cache_dir / "safevision-v2-full-library-queue.sqlite"
+    if qdb.is_file():
+        try:
+            import sqlite3
+
+            con = sqlite3.connect(f"file:///{qdb.as_posix().lstrip('/')}?mode=ro", uri=True)
+            rows = con.execute(
+                "SELECT title, year, processing_mode, elapsed_seconds "
+                "FROM full_library_jobs WHERE status='COMPLETE' ORDER BY updated_utc ASC"
+            ).fetchall()
+            con.close()
+            if rows:
+                avg_m = sum(float(r[3] or 0) for r in rows) / len(rows) / 60.0
+                print(f"\nProcessed Movies ({len(rows)}) — Avg: {avg_m:.1f} min")
+                print("-" * 72)
+                for idx, (ttl, yr, mode, sec) in enumerate(rows, 1):
+                    name = f"{ttl} ({yr})" if yr else str(ttl)
+                    if len(name) > 40:
+                        name = name[:37] + "..."
+                    print(f" {idx:3d}. {name:<40s} | {str(mode):<14s} | {float(sec or 0)/60.0:5.1f} min")
+        except Exception:
+            pass
     return 0
 
 
