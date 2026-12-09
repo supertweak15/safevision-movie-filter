@@ -618,10 +618,18 @@ def recover_degraded_screen_detections(
             )
         if not ok:
             return False
-        # v2.2: Veto clothed women in dimly lit rooms (e.g. 300 00:35:55) when 640m sees FEMALE_BREAST_COVERED
+        # v2.3.4: Veto clothed/lingerie women in dimly lit rooms (e.g. 300 00:35:55, AP2 00:46:23 / 00:47:47)
+        # when 640m or YOLO26 sees covered breasts/buttocks/genitalia without exposed breasts.
+        covered_labels = ("FEMALE_BREAST_COVERED", "BUTTOCKS_COVERED", "FEMALE_GENITALIA_COVERED")
+        if yolo26_context_by_frame:
+            yctx = _nearest_context_frame(yolo26_context_by_frame, fn)
+            if any(c in covered_labels and s >= 0.30 for c, s, _ in yctx) and not any(
+                c == "FEMALE_BREAST_EXPOSED" and s >= 0.35 for c, s, _ in yctx
+            ):
+                return False
         if verifier_640m_fn is not None:
             dets_640 = verifier_640m_fn(fn)
-            has_covered = any(c == "FEMALE_BREAST_COVERED" and s >= 0.35 for c, s, _ in dets_640)
+            has_covered = any(c in covered_labels and s >= 0.25 for c, s, _ in dets_640)
             has_exposed = any(c == "FEMALE_BREAST_EXPOSED" and s >= 0.35 for c, s, _ in dets_640)
             if has_covered and not has_exposed:
                 return False
@@ -981,14 +989,32 @@ def filter_window_detections(
         for fn in track_sample_fns:
             if not (0 <= fn < len(frames)):
                 continue
-            cscore = active_clip_verifier.verify_chest_region(frames[fn], track_by_f_best[fn]["box"])
+            bx = track_by_f_best[fn]["box"]
+            cscore = active_clip_verifier.verify_chest_region(frames[fn], bx)
             total += 1
             if (
                 cscore.clothed_other_prob >= config.clip_clothed_veto_min
                 and cscore.female_breast_prob < config.clip_clothed_veto_max_female
             ):
                 votes += 1
-            elif strict_weak and cscore.clothed_other_prob >= 0.50 and cscore.clothed_other_prob > cscore.female_breast_prob:
+                continue
+            if strict_weak and cscore.clothed_other_prob >= 0.50 and cscore.clothed_other_prob > cscore.female_breast_prob:
+                votes += 1
+                continue
+            # v2.3.4: Wide upper-body/background context kills walls/shoulders/furniture (AP2 01:11:17, 01:19:54)
+            fh, fw = frames[fn].shape[:2]
+            bw = max(40.0, float(bx[2]) - float(bx[0]))
+            bh = max(40.0, float(bx[3]) - float(bx[1]))
+            cx = 0.5 * (float(bx[0]) + float(bx[2]))
+            cy = 0.5 * (float(bx[1]) + float(bx[3]))
+            wbox = [
+                max(0.0, cx - 2.2 * bw),
+                max(0.0, cy - 3.2 * bh),
+                min(float(fw), cx + 2.2 * bw),
+                min(float(fh), cy + 1.5 * bh),
+            ]
+            wscore = active_clip_verifier.verify_chest_region(frames[fn], wbox)
+            if wscore.clothed_other_prob >= 0.70 and wscore.female_breast_prob < 0.25:
                 votes += 1
         return total > 0 and votes * 2 > total
 
@@ -1058,8 +1084,10 @@ def filter_window_detections(
     def _clip_vetoes_nongenital_object(
         track_sample_fns: list[int],
         track_by_f_best: dict[int, dict[str, Any]],
+        *,
+        strict_confirmed: bool = False,
     ) -> bool:
-        """v2.3.4: veto unconfirmed genitalia tracks that OpenCLIP reads as clothed pants/bottles/food (tight OR wide person crop)."""
+        """v2.3.4: veto genitalia tracks that OpenCLIP reads as hands/towels/doors/clothed pants."""
         if not config.enable_clip_male_veto or active_clip_verifier is None:
             return False
         fn_ok = getattr(active_clip_verifier, "verify_genitalia_region", None)
@@ -1073,9 +1101,6 @@ def filter_window_detections(
             bx = track_by_f_best[fn]["box"]
             gs = active_clip_verifier.verify_genitalia_region(frames[fn], bx)
             total += 1
-            if gs.non_nude_prob >= config.clip_genitalia_nonnude_veto:
-                votes += 1
-                continue
             fh, fw = frames[fn].shape[:2]
             bw = max(40.0, float(bx[2]) - float(bx[0]))
             bh = max(40.0, float(bx[3]) - float(bx[1]))
@@ -1088,8 +1113,12 @@ def filter_window_detections(
                 min(float(fh), cy + 3.0 * bh),
             ]
             gs_w = active_clip_verifier.verify_genitalia_region(frames[fn], pbox)
-            if gs_w.non_nude_prob >= config.clip_genitalia_wide_nonnude_veto:
-                votes += 1
+            if strict_confirmed:
+                if gs.non_nude_prob >= 0.97 and gs_w.non_nude_prob >= 0.95:
+                    votes += 1
+            else:
+                if gs.non_nude_prob >= config.clip_genitalia_nonnude_veto or gs_w.non_nude_prob >= config.clip_genitalia_wide_nonnude_veto:
+                    votes += 1
         return total > 0 and votes * 2 > total
 
     final_detections: list[dict[str, Any]] = []
@@ -1159,7 +1188,9 @@ def filter_window_detections(
                         frame_exposed = True
                         exposed_max_score = max(exposed_max_score, h_score)
                 elif h_cls in NUDENET_640M_NON_NUDE_VETO_CLASSES and h_score >= config.nudenet_640m_non_nude_veto_conf:
-                    if ov >= 0.20 or cont_in >= 0.40:
+                    if ov >= 0.20 or cont_in >= 0.40 or (
+                        h_cls == "FEMALE_BREAST_COVERED" and cls_name == "NIPPLE_EXPOSED" and h_score >= 0.45 and (ov >= 0.08 or dist <= 140.0)
+                    ):
                         frame_non_nude = True
                         non_nude_veto_label = h_cls
             if frame_exposed:
@@ -1234,6 +1265,12 @@ def filter_window_detections(
             if cls_name == "FEMALE_GENITALIA_EXPOSED" and _clip_vetoes_clothed_torso_above_genitalia(sample_fns, by_f_best):
                 stats.tracks_rejected_640m_non_nude += 1
                 _bump_reason("CLIP_CLOTHED_TORSO_ABOVE_GEN_VETO")
+                continue
+            if cls_name in ("FEMALE_GENITALIA_EXPOSED", "MALE_GENITALIA_EXPOSED", "ANUS_EXPOSED") and _clip_vetoes_nongenital_object(
+                sample_fns, by_f_best, strict_confirmed=True
+            ):
+                stats.tracks_rejected_640m_non_nude += 1
+                _bump_reason("CLIP_CONFIRMED_NON_GENITAL_VETO")
                 continue
             stats.tracks_kept_640m_confirmed += 1
             final_detections.extend(tr)

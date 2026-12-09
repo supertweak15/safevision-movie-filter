@@ -457,7 +457,7 @@ def run_rescues(
                 by_f_all.setdefault(int(d["frame_number"]), []).append(d)
             fns = sorted(by_f_all)
             is_strong_ff = any(
-                "ff_640m_raw" in (d.get("variants") or []) and float(d["confidence"]) >= 0.45 for d in tr
+                "ff_640m_raw" in (d.get("variants") or []) and float(d["confidence"]) >= 0.72 for d in tr
             )
             if len(fns) < 2 and not is_strong_ff:
                 continue
