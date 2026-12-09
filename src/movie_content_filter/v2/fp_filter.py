@@ -633,6 +633,17 @@ def recover_degraded_screen_detections(
             has_exposed = any(c == "FEMALE_BREAST_EXPOSED" and s >= 0.35 for c, s, _ in dets_640)
             if has_covered and not has_exposed:
                 return False
+            # Veto clothed TV news / uniformed-men broadcasts when 640m sees FACE_MALE with zero exposed nudity
+            has_male_face = any(c == "FACE_MALE" and s >= 0.45 for c, s, _ in dets_640)
+            if has_male_face and not has_exposed:
+                return False
+        # Also confirm via chest semantic verifier that the illuminated region is not clothed/male
+        if hasattr(clip_verifier, "verify_chest_region"):
+            fh, fw = frames[fn].shape[:2]
+            cbox = [0.20 * fw, 0.15 * fh, 0.80 * fw, 0.85 * fh]
+            cs_scr = clip_verifier.verify_chest_region(frames[fn], cbox)
+            if cs_scr.clothed_other_prob >= 0.35 or cs_scr.male_prob >= 0.35:
+                return False
         return True
 
     initial_confirmed: list[int] = []

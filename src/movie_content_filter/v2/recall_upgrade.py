@@ -525,24 +525,27 @@ def run_rescues(
                         and enh.female_breast_prob < 0.50
                     )
                     # Tiny (<45px) or frame-edge low-conf detections need strong wide female context
-                    touches_edge = bx[0] <= 4 or bx[2] >= (w - 4)
-                    touches_corner = touches_edge and (bx[1] <= 4 or bx[3] >= (h - 4))
-                    corner_non_skin_bokeh = False
-                    if touches_corner and conf_d < 0.60:
+                    touches_edge = bx[0] <= 4 or bx[2] >= (w - 4) or bx[1] <= 4 or bx[3] >= (h - 4)
+                    edge_non_skin_bokeh = False
+                    if touches_edge and conf_d < 0.60:
                         ix1, iy1 = max(0, int(bx[0])), max(0, int(bx[1]))
                         ix2, iy2 = min(w, int(bx[2])), min(h, int(bx[3]))
                         crop_c = frames[fn][iy1:iy2, ix1:ix2]
                         if crop_c.size > 0:
+                            mean_b = float(np.mean(crop_c[:, :, 0]))
                             mean_g = float(np.mean(crop_c[:, :, 1]))
                             mean_r = float(np.mean(crop_c[:, :, 2]))
                             mean_cr = float(np.mean(cv2.cvtColor(crop_c, cv2.COLOR_BGR2YCrCb)[:, :, 1]))
-                            if mean_cr < 124.0 and (mean_r - mean_g) < -8.0:
-                                corner_non_skin_bokeh = True
+                            # Cool blue-gray night fog or green foliage bokeh on frame edge (zero warm skin chroma)
+                            if (mean_cr < 124.0 and (mean_r - mean_g) < -8.0) or (
+                                mean_cr < 127.0 and (mean_r - mean_b) < -2.0 and float(np.std(crop_c)) < 25.0
+                            ):
+                                edge_non_skin_bokeh = True
                     b_max_dim = max(bx[2] - bx[0], bx[3] - bx[1])
                     tiny_or_edge_fp = (
                         ((b_max_dim < 45.0 or touches_edge) and conf_d < 0.60 and wide.female_breast_prob < 0.50)
                         or (b_max_dim < 38.0 and wide.clothed_other_prob >= 0.30)
-                        or corner_non_skin_bokeh
+                        or edge_non_skin_bokeh
                     )
                     if is_male or is_clothed or weak_unconfirmed or tiny_or_edge_fp:
                         veto_votes += 1
