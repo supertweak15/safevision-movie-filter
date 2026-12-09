@@ -626,6 +626,7 @@ def _render_smart_segment_copy(
                                 feather=rec.feather,
                                 dilation=rec.safety_dilation,
                                 device=device,
+                                heavy_blur=True,
                             )
                             q_out.put(out_buf)
                         else:
@@ -638,6 +639,7 @@ def _render_smart_segment_copy(
                                 dilation=rec.safety_dilation,
                                 device=device,
                                 in_place=True,
+                                heavy_blur=True,
                             )
                             q_out.put(memoryview(out_bgr))
                         total_blurred += 1
@@ -1052,6 +1054,7 @@ def render_full_edited_media(
                             feather=rec.feather,
                             dilation=rec.safety_dilation,
                             device=device,
+                            heavy_blur=True,
                         )
                         enc_proc.stdin.write(out_bgr.tobytes())
                         frames_blurred += 1

@@ -54,6 +54,15 @@ def separable_gaussian(tensor: torch.Tensor, size: int) -> torch.Tensor:
     return F.conv2d(tensor, vert, padding=(size // 2, 0), groups=channels)
 
 
+def _heavy_blur_tensor(image: torch.Tensor, kernel: int) -> torch.Tensor:
+    """Extra-opaque frosted-glass blur: strong downscale-upscale + 2-pass separable Gaussian so zero detail bleeds through."""
+    h, w = int(image.shape[2]), int(image.shape[3])
+    dh, dw = max(2, h // 24), max(2, w // 24)
+    down = F.interpolate(image, size=(dh, dw), mode="area")
+    up = F.interpolate(down, size=(h, w), mode="bilinear", align_corners=False)
+    return separable_gaussian(separable_gaussian(up, kernel), max(31, kernel // 2 | 1))
+
+
 def apply_approved_gpu_blur(
     frame: np.ndarray,
     lowres_mask: np.ndarray,
@@ -63,15 +72,21 @@ def apply_approved_gpu_blur(
     dilation: int = 18,
     device: torch.device | None = None,
     in_place: bool = False,
+    heavy_blur: bool = False,
 ) -> np.ndarray:
     """Apply the approved SafeVision GPU blur composite using a cached low-res binary mask.
 
     Computes the ROI bounding box at low-res first (90x fewer pixels on 4K) and maps
     exact INTER_NEAREST ROI coordinates (verified 0-pixel max diff vs full-frame resize).
     """
+    height, width = frame.shape[:2]
+    if heavy_blur:
+        res_scale = max(1.0, width / 1920.0)
+        kernel = int(round(kernel * res_scale))
+        dilation = int(round(max(dilation, 22) * res_scale))
+        feather = int(round(feather * res_scale))
     if kernel % 2 == 0:
         kernel += 1
-    height, width = frame.shape[:2]
     mh, mw = lowres_mask.shape[:2]
 
     ys_lr, xs_lr = np.nonzero(lowres_mask)
@@ -125,7 +140,7 @@ def apply_approved_gpu_blur(
         )
         if dilation > 0:
             alpha = F.max_pool2d(alpha, dilation * 2 + 1, stride=1, padding=dilation)
-        blurred = separable_gaussian(image, kernel)
+        blurred = _heavy_blur_tensor(image, kernel) if heavy_blur else separable_gaussian(image, kernel)
         feather_size = max(3, feather * 2 + 1)
         alpha = separable_gaussian(alpha, feather_size).clamp_(0.0, 1.0)
         composited = image * (1.0 - alpha) + blurred * alpha
@@ -154,12 +169,18 @@ def apply_approved_gpu_blur_nv12_roi(
     feather: int = 12,
     dilation: int = 18,
     device: torch.device | None = None,
+    heavy_blur: bool = False,
 ) -> bytes | bytearray:
     """Apply approved GPU blur ONLY inside the even-aligned ROI of an NV12 frame.
 
     Leaves 100% of pixels outside the blur ROI bit-exact untouched NV12 (zero color-space
     conversion overhead or drift on unblurred regions).
     """
+    if heavy_blur:
+        res_scale = max(1.0, width / 1920.0)
+        kernel = int(round(kernel * res_scale))
+        dilation = int(round(max(dilation, 22) * res_scale))
+        feather = int(round(feather * res_scale))
     if kernel % 2 == 0:
         kernel += 1
     mh, mw = lowres_mask.shape[:2]
@@ -222,7 +243,7 @@ def apply_approved_gpu_blur_nv12_roi(
         )
         if dilation > 0:
             alpha = F.max_pool2d(alpha, dilation * 2 + 1, stride=1, padding=dilation)
-        blurred = separable_gaussian(image, kernel)
+        blurred = _heavy_blur_tensor(image, kernel) if heavy_blur else separable_gaussian(image, kernel)
         feather_size = max(3, feather * 2 + 1)
         alpha = separable_gaussian(alpha, feather_size).clamp_(0.0, 1.0)
         composited = image * (1.0 - alpha) + blurred * alpha

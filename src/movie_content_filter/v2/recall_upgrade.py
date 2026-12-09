@@ -121,11 +121,20 @@ def run_tiled_pass(
             and fi in idxs_640m
             and float(np.mean(frames[fi][::8, ::8])) < 85.0
         )
+        is_bright_640m = (
+            verifier_640m is not None
+            and not is_dark_640m
+            and (fi % 16 == 0)
+        )
         for x1, y1, crop in make_640m_tiles(efr):
             crops.append(crop)
             meta.append((fi, x1, y1))
             if is_dark_640m:
                 tile_640m_imgs.append(crop)
+                tile_640m_meta.append((fi, x1, y1))
+        if is_bright_640m:
+            for x1, y1, crop_raw in make_640m_tiles(frames[fi]):
+                tile_640m_imgs.append(crop_raw)
                 tile_640m_meta.append((fi, x1, y1))
 
     if verifier_640m is not None:
