@@ -302,13 +302,14 @@ def _context_blocks_breast(
             return True
     has_same_exposed = any(c == "FEMALE_BREAST_EXPOSED" and s >= 0.35 and box_iou(bx, cb) >= 0.15 for c, s, cb in ctx)
     if not has_same_exposed:
+        has_covered_breast = any(c == "FEMALE_BREAST_COVERED" and s >= 0.40 for c, s, cb in ctx)
         if any(
             c == "FEMALE_BREAST_COVERED" and s >= 0.40 and (box_iou(bx, cb) >= 0.08 or box_center_distance(bx, cb) <= 320.0)
             for c, s, cb in ctx
         ):
             return True
-        if any(
-            c == "ARMPITS_EXPOSED" and s >= 0.45 and (box_iou(bx, cb) >= 0.12 or box_center_distance(bx, cb) <= 180.0)
+        if has_covered_breast and any(
+            c == "ARMPITS_EXPOSED" and s >= 0.45 and box_iou(bx, cb) >= 0.25
             for c, s, cb in ctx
         ):
             return True
@@ -502,6 +503,9 @@ def run_rescues(
                     # v2.2 Wide upper-body anti-male guard (kills 300 Spartans, battle smoke, ExM edge/sleeve),
                     # unless BOTH 640m (>=0.42) AND brightened OpenCLIP (f>=0.70, m<=0.20) strongly confirm a dark female breast
                     # (e.g. 300 00:17:31 Oracle floating in dark blue smoke).
+                    has_fem_face_above = any(
+                        c == "FACE_FEMALE" and s >= 0.45 and _is_below_face(bx, cb) for c, s, cb in ctx
+                    ) and not any(c == "FACE_MALE" and s >= 0.45 and _is_below_face(bx, cb) for c, s, cb in ctx)
                     strong_dark_female = (
                         (
                             conf_d >= 0.42
@@ -510,6 +514,7 @@ def run_rescues(
                             and float(np.mean(frames[fn][::8, ::8])) < 65.0
                         )
                         or (raw.female_breast_prob >= 0.80 and raw.male_prob <= 0.15)
+                        or (has_fem_face_above and conf_d >= 0.60)
                     )
                     if (not strong_dark_female) and wide.male_prob >= 0.55 and wide.female_breast_prob < 0.35:
                         veto_votes += 1

@@ -1201,8 +1201,6 @@ def filter_window_detections(
                 elif h_cls in NUDENET_640M_NON_NUDE_VETO_CLASSES and h_score >= config.nudenet_640m_non_nude_veto_conf:
                     if ov >= 0.20 or cont_in >= 0.40 or (
                         h_cls == "FEMALE_BREAST_COVERED" and cls_name == "NIPPLE_EXPOSED" and h_score >= 0.40 and (ov >= 0.08 or dist <= 320.0)
-                    ) or (
-                        h_cls == "ARMPITS_EXPOSED" and cls_name == "NIPPLE_EXPOSED" and h_score >= 0.45 and (ov >= 0.12 or dist <= 180.0)
                     ):
                         frame_non_nude = True
                         non_nude_veto_label = h_cls
@@ -1265,7 +1263,21 @@ def filter_window_detections(
                                 break
                     if same_person_buttocks:
                         break
-            if cls_name == "NIPPLE_EXPOSED" and not same_person_buttocks and _clip_vetoes_male_chest(sample_fns, by_f_best):
+            # Never let OpenCLIP male-context override a 640m-confirmed female breast (>=0.60) that sits
+            # directly below a 640m-confirmed FACE_FEMALE with zero male cues (prevents intimate couple scenes
+            # like American Beauty 01:47:25 where a man's head leans over the woman from triggering male veto).
+            confirmed_female_torso = (
+                female_face_torso_votes > 0
+                and male_face_torso_votes == 0
+                and male_breast_votes == 0
+                and exposed_max_score >= 0.60
+            )
+            if (
+                cls_name == "NIPPLE_EXPOSED"
+                and not same_person_buttocks
+                and not confirmed_female_torso
+                and _clip_vetoes_male_chest(sample_fns, by_f_best)
+            ):
                 stats.tracks_rejected_clip_male_chest += 1
                 _bump_reason("CLIP_SHIRTLESS_MALE_VETO")
                 continue
