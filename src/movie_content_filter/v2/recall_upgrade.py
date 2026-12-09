@@ -124,7 +124,7 @@ def run_tiled_pass(
         is_bright_640m = (
             verifier_640m is not None
             and not is_dark_640m
-            and (fi % 16 == 0)
+            and fi in idxs_640m
         )
         for x1, y1, crop in make_640m_tiles(efr):
             crops.append(crop)
@@ -180,8 +180,10 @@ def run_tiled_pass(
     if verifier_640m is not None and tile_640m_imgs:
         th_t, tw_t = tile_640m_imgs[0].shape[:2]
         for (fi, x1, y1), dets_640 in zip(tile_640m_meta, _run_640m_batch(verifier_640m, tile_640m_imgs, batch_size=32)):
+            is_bright_tile = float(np.mean(frames[fi][::8, ::8])) >= 85.0
+            min_breast_tile_conf = 0.42 if is_bright_tile else 0.28
             for hc, hs, hb in dets_640:
-                if hc == "FEMALE_BREAST_EXPOSED" and hs >= 0.28:
+                if hc == "FEMALE_BREAST_EXPOSED" and hs >= min_breast_tile_conf:
                     norm_c = "NIPPLE_EXPOSED"
                 elif hc == "FEMALE_GENITALIA_EXPOSED" and hs >= 0.35:
                     norm_c = "FEMALE_GENITALIA_EXPOSED"

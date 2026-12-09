@@ -145,7 +145,7 @@ class FPFilterConfig:
     clip_screen_sample_stride: int = 4
     clip_screen_full_min_prob: float = 0.85
     clip_screen_crop_min_prob: float = 0.85
-    clip_screen_min_confirmed_frames: int = 2
+    clip_screen_min_confirmed_frames: int = 4
     clip_screen_max_frame_gap: int = 24
     clip_screen_existing_margin_frames: int = 12
     clip_screen_chunk_sweep_stride: int = 24
